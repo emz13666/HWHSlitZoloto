@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         HWH Слить золото (Дар стихий / Аврора)
 // @namespace    HWHSlitZoloto
-// @version      0.10
+// @version      0.11
 // @description  Добавляет в меню "Действия" HeroWarsHelper кнопки "Слить золото" (Дар стихий Авроры пакетами, N циклов, в конце дар остаётся на 30 уровне) и "Невидимый магазин". Добавлена кнопка "Закрыть" в окно результатов.
 // @match        https://www.hero-wars.com/*
 // @match        https://www.hero-wars.cn/*
@@ -68,6 +68,7 @@ const SHOP_ID = 18; // "невидимый магазин"
 const SHOP_SLOT = 1;
 const SHOP_PRICE = 3000000; // золото за одну покупку
 const SHOP_PAUSE_MS = 200;
+const LAST_SLIT_CYCLES_KEY = 'HWH_SlitZoloto_lastCycles'; // запоминаем последнее число циклов
 const HERO_NAME_RE = /аврор|aurora/i;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const fmt = (n) => Number(n).toLocaleString('ru-RU');
@@ -221,6 +222,8 @@ async function findAurora() {
 }
 
 async function startRun(cycles) {
+    // 🔥 запоминаем последнее количество циклов для "Сделать всё"
+    try { localStorage.setItem(LAST_SLIT_CYCLES_KEY, String(cycles)); } catch (e) {}
     const state = { stop: false };
     const info = el('div', 'hwsz-text', 'Подготовка...');
     const barInner = el('div');
@@ -302,16 +305,16 @@ function showFinish(cycles, doneCycles, stopped, error, finalLevel) {
         `Выполнено циклов (слив): ${doneCycles} из ${cycles}`,
         `Потрачено золота на слив: ${fmt(doneCycles * GOLD_PER_CYCLE)}`,
     ];
-    
+
     if (stopped) lines.unshift('Остановлено пользователем.');
     const children = [el('div', 'hwsz-title', error ? 'Ошибка' : stopped ? 'Остановлено' : 'Готово')];
     if (error) children.push(el('div', 'hwsz-text hwsz-err', error));
     children.push(el('div', 'hwsz-text', lines.join('\n')));
-    
+
     const row = el('div', 'hwsz-btns');
     row.append(
         button('Закрыть', 'red', closeModal),
-        button('Перезагрузить', 'blue', () => location.reload()), 
+        button('Перезагрузить', 'blue', () => location.reload()),
         button('Слить еще', 'green', () => showInput(cycles))
     );
     children.push(row);
@@ -361,11 +364,11 @@ function showShopFinish(count, done, stopped, error) {
     const children = [el('div', 'hwsz-title', error ? 'Ошибка' : stopped ? 'Остановлено' : 'Готово')];
     if (error) children.push(el('div', 'hwsz-text hwsz-err', error));
     children.push(el('div', 'hwsz-text', lines.join('\n')));
-    
+
     const row = el('div', 'hwsz-btns');
     row.append(
         button('Закрыть', 'red', closeModal),
-        button('Перезагрузить', 'blue', () => location.reload()), 
+        button('Перезагрузить', 'blue', () => location.reload()),
         button('Купить еще', 'green', () => showShopInput(count))
     );
     children.push(row);
@@ -373,7 +376,62 @@ function showShopFinish(count, done, stopped, error) {
 }
 
 /* ================================================================ */
-/* 🔥 Регистрация кнопки в меню "Действия" HeroWarsHelper          */
+/* 🔥 Тихий запуск слива (для "Сделать всё") — без формы, N из LS  */
+/* ================================================================ */
+function loadLastSlitCycles() {
+    const n = parseInt(localStorage.getItem(LAST_SLIT_CYCLES_KEY) || '', 10);
+    return (Number.isFinite(n) && n > 0) ? n : 1;
+}
+
+async function runSlitZolotoSilent() {
+    const cycles = loadLastSlitCycles();
+    console.log(`%c[HWH SlitZoloto] авто-слив: ${cycles} цикл(ов) (из localStorage)`, 'color:#ffd24d');
+    let doneCycles = 0;
+    let heroId = 0;
+    let level = 0;
+    try {
+        const aurora = await findAurora();
+        if (!aurora) throw new Error('Герой Аврора не найден.');
+        heroId = aurora.id;
+        level = aurora.titanGiftLevel || 0;
+
+        for (let c = 1; c <= cycles; c++) {
+            if (level > 0) {
+                try {
+                    await Caller.send({ name: 'heroTitanGiftDrop', args: { heroId } });
+                    level = 0;
+                } catch (e) {
+                    console.warn('[HWH SlitZoloto] авто-слив, сброс прерван:', e.message);
+                    break;
+                }
+                await sleep(PAUSE_MS);
+            }
+            try {
+                const calls = buildGiftLevelUpPack(heroId);
+                await Caller.send(calls);
+                level = MAX_LEVEL;
+                doneCycles++;
+            } catch (e) {
+                console.warn('[HWH SlitZoloto] авто-слив, цикл прерван:', e.message);
+                if (heroId && level > 0) {
+                    try { await Caller.send({ name: 'heroTitanGiftDrop', args: { heroId } }); } catch (e2) {}
+                }
+                level = 0;
+                break;
+            }
+            await sleep(PAUSE_MS);
+        }
+        console.log(`%c[HWH SlitZoloto] авто-слив завершён: ${doneCycles}/${cycles}, потрачено ~${fmt(doneCycles * GOLD_PER_CYCLE)}`, 'color:#4cd964');
+    } catch (e) {
+        console.error('[HWH SlitZoloto] авто-слив ошибка:', e);
+        if (heroId && level > 0) {
+            try { await Caller.send({ name: 'heroTitanGiftDrop', args: { heroId } }); } catch (e2) {}
+        }
+    }
+}
+
+/* ================================================================ */
+/* 🔥 Регистрация кнопок в меню "Действия" HeroWarsHelper          */
 /* ================================================================ */
 function registerButton() {
     const list = window.HWHData && window.HWHData.actionsPopupButtons;
@@ -386,7 +444,7 @@ function registerButton() {
             title: 'Прокачка Дара стихий Авроры пакетами, N циклов. После последнего цикла дар остаётся на 30 уровне',
             color: 'orange',
             result() {
-                showInput(1);
+                showInput(loadLastSlitCycles());
             },
         },
         {
@@ -407,25 +465,76 @@ function registerButton() {
 }
 
 /* ================================================================ */
-/* 🔥 ЗАПУСК С ПРОВЕРКОЙ ГОТОВНОСТИ RUNTIME HWH                   */
+/* 🔥 Патч "Сделать всё": "Слить золото (авто)" в начало funcList   */
 /* ================================================================ */
-function tryRegister(attempt) {
-    const ready = retryHwhRuntimeInitialization({
-        attempt,
-        maxAttempts: 120,
-        delayMs: 500,
-        requiredKeys: ["HWHClasses", "HWHFuncs", "HWHData"],
-        retry: tryRegister,
-        readyWhen: () => {
-            return !!(window.HWHData && window.HWHData.actionsPopupButtons && typeof window.Caller !== 'undefined');
-        },
-        logPrefix: "[HWH SlitZoloto]",
-    });
-    if (ready) {
-        registerButton();
+function patchDoYourBest() {
+    const Original = window.HWHClasses && window.HWHClasses.doYourBest;
+    if (!Original) return false;
+    if (Original.__slitZolotoPatched || globalThis.__HWH_SlitZoloto_doYourBestPatched) return true;
+
+    class Patched extends Original {
+        constructor(...args) {
+            super(...args);
+            this.funcList = (this.funcList || []).filter(f => f.name !== 'slitZolotoAuto');
+            // в начало
+            const item = { name: 'slitZolotoAuto', label: 'Слить золото (авто)', checked: false };
+            this.funcList.unshift(item);
+            if (!this.functions) this.functions = {};
+            this.functions.slitZolotoAuto = async () => { await runSlitZolotoSilent(); };
+        }
     }
+    Patched.__slitZolotoPatched = true;
+    window.HWHClasses.doYourBest = Patched;
+    globalThis.__HWH_SlitZoloto_doYourBestPatched = true;
+    console.log('%c[HWH SlitZoloto] галочка "Слить золото (авто)" добавлена в "Сделать всё" (в начало)', 'color:#4cd964');
+    return true;
 }
 
-tryRegister(0);
+/* ================================================================ */
+/* ЗАПУСК: проверка runtime + регистрация кнопок + патч doYourBest  */
+/* ================================================================ */
+let buttonsRegistered = false;
+let doYourBestPatched = false;
+
+function tryInstallAll() {
+    if (!buttonsRegistered) {
+        const ready = retryHwhRuntimeInitialization({
+            attempt: 0,
+            maxAttempts: 0, // одноразовая проверка, ретраи — внешним таймером
+            delayMs: 0,
+            requiredKeys: ["HWHClasses", "HWHFuncs", "HWHData"],
+            readyWhen: () => !!(window.HWHData && window.HWHData.actionsPopupButtons && typeof window.Caller !== 'undefined'),
+            logPrefix: "[HWH SlitZoloto]",
+        });
+        buttonsRegistered = ready ? registerButton() : false;
+    }
+    if (!doYourBestPatched) doYourBestPatched = patchDoYourBest();
+    return buttonsRegistered && doYourBestPatched;
+}
+
+tryInstallAll();
+
+let installAttempts = 0;
+const maxInstallAttempts = 120;
+const installTimer = setInterval(() => {
+    installAttempts++;
+    if (tryInstallAll() || installAttempts >= maxInstallAttempts) {
+        clearInterval(installTimer);
+        if (buttonsRegistered && doYourBestPatched) {
+            console.log('%c[HWH SlitZoloto] v0.10 готов', 'color:#4cd964');
+        } else {
+            console.log('%c[HWH SlitZoloto] не удалось установить элементы за 60 сек', 'color:#ffcc00');
+        }
+    }
+}, 500);
+
+try {
+    window.HWHFuncs.Events.on('startGame', () => {
+        console.log('%c[HWH SlitZoloto] событие startGame — переустанавливаю кнопки/галочку', 'color:#ffd24d');
+        buttonsRegistered = false;
+        doYourBestPatched = false;
+        tryInstallAll();
+    });
+} catch (e) {}
 
 })();
