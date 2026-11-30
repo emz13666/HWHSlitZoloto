@@ -1,8 +1,9 @@
 // ==UserScript==
 // @name         HWH Слить золото (Дар стихий / Аврора)
 // @namespace    HWHSlitZoloto
-// @version      0.11
-// @description  Добавляет в меню "Действия" HeroWarsHelper кнопки "Слить золото" (Дар стихий Авроры пакетами, N циклов, в конце дар остаётся на 30 уровне) и "Невидимый магазин". Добавлена кнопка "Закрыть" в окно результатов.
+// @version      0.12
+// @description  Добавляет в меню "Действия" HeroWarsHelper кнопки "Слить золото" (Дар стихий Авроры пакетами, N циклов, в конце дар остаётся на 30 уровне) и "Невидимый магазин". Добавлена галочка "Слить золото (авто)" в "Сделать всё" (N циклов = прошлое значение из localStorage). Регистрируется в списке расширений HWH.
+// @author       emz13666
 // @match        https://www.hero-wars.com/*
 // @match        https://www.hero-wars.cn/*
 // @match        https://apps-1701433570146040.apps.fbsbx.com/*
@@ -431,6 +432,27 @@ async function runSlitZolotoSilent() {
 }
 
 /* ================================================================ */
+/* 🔥 Регистрация расширения в HeroWarsHelper                      */
+/* ================================================================ */
+let extensionRegistered = false;
+function registerExtensionName() {
+    if (extensionRegistered) return true;
+    try {
+        const info = (typeof GM_info !== 'undefined' && GM_info && GM_info.script) ? GM_info.script : null;
+        const name = (info && info.name) || 'HWH Слить золото';
+        const version = (info && info.version) || '0.11';
+        const author = (info && info.author) || 'emz13666';
+        globalThis.HWHFuncs.addExtentionName(name, version, author);
+        extensionRegistered = true;
+        console.log(`%c[HWH SlitZoloto] расширение зарегистрировано в HWH: ${name} v${version} by ${author}`, 'color:#4cd964');
+        return true;
+    } catch (e) {
+        console.warn('[HWH SlitZoloto] не удалось зарегистрировать расширение в HWH:', e);
+        return false;
+    }
+}
+
+/* ================================================================ */
 /* 🔥 Регистрация кнопок в меню "Действия" HeroWarsHelper          */
 /* ================================================================ */
 function registerButton() {
@@ -491,7 +513,7 @@ function patchDoYourBest() {
 }
 
 /* ================================================================ */
-/* ЗАПУСК: проверка runtime + регистрация кнопок + патч doYourBest  */
+/* ЗАПУСК: runtime + регистрация имени + кнопки + патч doYourBest   */
 /* ================================================================ */
 let buttonsRegistered = false;
 let doYourBestPatched = false;
@@ -506,7 +528,13 @@ function tryInstallAll() {
             readyWhen: () => !!(window.HWHData && window.HWHData.actionsPopupButtons && typeof window.Caller !== 'undefined'),
             logPrefix: "[HWH SlitZoloto]",
         });
-        buttonsRegistered = ready ? registerButton() : false;
+        if (ready) {
+            // 🔥 регистрируем расширение в HWH (аналог HWHFuncs.addExtentionName из автокампании)
+            registerExtensionName();
+            buttonsRegistered = registerButton();
+        } else {
+            buttonsRegistered = false;
+        }
     }
     if (!doYourBestPatched) doYourBestPatched = patchDoYourBest();
     return buttonsRegistered && doYourBestPatched;
@@ -521,7 +549,7 @@ const installTimer = setInterval(() => {
     if (tryInstallAll() || installAttempts >= maxInstallAttempts) {
         clearInterval(installTimer);
         if (buttonsRegistered && doYourBestPatched) {
-            console.log('%c[HWH SlitZoloto] v0.10 готов', 'color:#4cd964');
+            console.log('%c[HWH SlitZoloto] v0.11 готов', 'color:#4cd964');
         } else {
             console.log('%c[HWH SlitZoloto] не удалось установить элементы за 60 сек', 'color:#ffcc00');
         }
@@ -533,6 +561,7 @@ try {
         console.log('%c[HWH SlitZoloto] событие startGame — переустанавливаю кнопки/галочку', 'color:#ffd24d');
         buttonsRegistered = false;
         doYourBestPatched = false;
+        extensionRegistered = false;
         tryInstallAll();
     });
 } catch (e) {}
