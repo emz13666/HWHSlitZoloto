@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         HWH Слить золото (Дар стихий / Аврора)
 // @namespace    HWHSlitZoloto
-// @version      0.12
+// @version      0.13
 // @description  Добавляет в меню "Действия" HeroWarsHelper кнопки "Слить золото" (Дар стихий Авроры пакетами, N циклов, в конце дар остаётся на 30 уровне) и "Невидимый магазин". Добавлена галочка "Слить золото (авто)" в "Сделать всё" (N циклов = прошлое значение из localStorage). Регистрируется в списке расширений HWH.
 // @author       emz13666
 // @match        https://www.hero-wars.com/*
@@ -55,7 +55,6 @@ function retryHwhRuntimeInitialization({
         globalThis.setTimeout(() => retry(initAttempt + 1), delayMs);
         return false;
     }
-    console.log(`%c${logPrefix} Объект расширения не найден. Скрипт завершён.`, "color: red");
     return false;
 }
 
@@ -534,6 +533,7 @@ function tryInstallAll() {
             buttonsRegistered = registerButton();
         } else {
             buttonsRegistered = false;
+            console.log(`%c${logPrefix} Объект расширения не найден. Скрипт завершён.`, "color: red");
         }
     }
     if (!doYourBestPatched) doYourBestPatched = patchDoYourBest();
